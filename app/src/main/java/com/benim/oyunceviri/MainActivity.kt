@@ -18,9 +18,7 @@ class MainActivity : AppCompatActivity() {
         val ip = Formatter.formatIpAddress(wm.connectionInfo.ipAddress)
         val l = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(48, 80, 48, 48) }
         l.addView(TextView(this).apply { text = "OyunCeviri v2.0 (PS5)"; textSize = 22f })
-        l.addView(TextView(this).apply { text = "
-TV Adresi: http://$ip:8080
-"; textSize = 18f })
+        l.addView(TextView(this).apply { text = "\nTV Adresi: http://$ip:8080\n"; textSize = 18f })
         l.addView(Button(this).apply { text = "1. Ustte Gosterme Izni"; setOnClickListener { if (!Settings.canDrawOverlays(this@MainActivity)) startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) else Toast.makeText(this@MainActivity, "Izin Tamam", Toast.LENGTH_SHORT).show() } })
         l.addView(Button(this).apply { text = "2. PS5 Altyaziyi Baslat"; setOnClickListener { startActivityForResult(pm.createScreenCaptureIntent(), 1001) } })
         l.addView(Button(this).apply { text = "Durdur"; setOnClickListener { stopService(Intent(this@MainActivity, ScreenCaptureService::class.java)) } })
