@@ -1,6 +1,7 @@
 package com.benim.oyunceviri
 import android.app.*
 import android.content.*
+import android.content.pm.ServiceInfo
 import android.graphics.*
 import android.hardware.display.*
 import android.media.ImageReader
@@ -26,6 +27,7 @@ class ScreenCaptureService : Service() {
     private val rec = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
     private lateinit var tr: Translator
     private var last = ""
+    private var isProcessing = false
     @Volatile private var sub = "PS5 Altyazi Bekleniyor..."
 
     override fun onBind(i: Intent?): IBinder? = null
@@ -36,7 +38,12 @@ class ScreenCaptureService : Service() {
         if (Build.VERSION.SDK_INT >= 26) {
             getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(cid, "Ceviri", NotificationManager.IMPORTANCE_LOW))
         }
-        startForeground(1, NotificationCompat.Builder(this, cid).setContentTitle("OyunCeviri").setContentText("Aktif").setSmallIcon(android.R.drawable.ic_menu_search).build())
+        val notif = NotificationCompat.Builder(this, cid).setContentTitle("OyunCeviri").setContentText("Aktif").setSmallIcon(android.R.drawable.ic_menu_search).build()
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(1, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+        } else {
+            startForeground(1, notif)
+        }
         tr = Translation.getClient(TranslatorOptions.Builder().setSourceLanguage(TranslateLanguage.ENGLISH).setTargetLanguage(TranslateLanguage.TURKISH).build())
         tr.downloadModelIfNeeded()
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
@@ -60,35 +67,54 @@ class ScreenCaptureService : Service() {
     override fun onStartCommand(i: Intent?, f: Int, sid: Int): Int {
         val code = i?.getIntExtra("code", 0) ?: return 2
         val data = i.getParcelableExtra<Intent>("data") ?: return 2
-        mp = (getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager).getMediaProjection(code, data)
-        val m = resources.displayMetrics
-        ir = ImageReader.newInstance(m.widthPixels, m.heightPixels, PixelFormat.RGBA_8888, 2)
-        vd = mp?.createVirtualDisplay("Cap", m.widthPixels, m.heightPixels, m.densityDpi, 16, ir?.surface, null, null)
-        h.postDelayed(object : Runnable { override fun run() { scan(); h.postDelayed(this, 1200) } }, 1200)
+        try {
+            mp = (getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager).getMediaProjection(code, data)
+            mp?.registerCallback(object : MediaProjection.Callback() {
+                override fun onStop() { stopSelf() }
+            }, h)
+            val m = resources.displayMetrics
+            val w = m.widthPixels / 2
+            val ht = m.heightPixels / 2
+            ir = ImageReader.newInstance(w, ht, PixelFormat.RGBA_8888, 2)
+            vd = mp?.createVirtualDisplay("Cap", w, ht, m.densityDpi / 2, 16, ir?.surface, null, null)
+            h.postDelayed(object : Runnable { override fun run() { scan(); h.postDelayed(this, 1500) } }, 1500)
+        } catch (e: Exception) { stopSelf() }
         return 1
     }
 
     private fun scan() {
-        val img = ir?.acquireLatestImage() ?: return
-        val pl = img.planes[0]
-        val pad = pl.rowStride - pl.pixelStride * img.width
-        val bmp = Bitmap.createBitmap(img.width + pad / pl.pixelStride, img.height, Bitmap.Config.ARGB_8888)
-        bmp.copyPixelsFromBuffer(pl.buffer)
-        img.close()
-        val cy = (bmp.height * 0.65).toInt()
-        val crop = Bitmap.createBitmap(bmp, 0, cy, bmp.width, bmp.height - cy)
-        rec.process(InputImage.fromBitmap(crop, 0)).addOnSuccessListener { vt ->
-            val t = vt.text.trim()
-            if (t.length > 3 && t != last) {
-                last = t
-                tr.translate(t).addOnSuccessListener { res -> sub = res; ov?.text = res }
+        if (isProcessing) return
+        val img = try { ir?.acquireLatestImage() } catch (e: Exception) { null } ?: return
+        isProcessing = true
+        try {
+            val pl = img.planes[0]
+            val pad = pl.rowStride - pl.pixelStride * img.width
+            val bmp = Bitmap.createBitmap(img.width + pad / pl.pixelStride, img.height, Bitmap.Config.ARGB_8888)
+            bmp.copyPixelsFromBuffer(pl.buffer)
+            img.close()
+            val cy = (bmp.height * 0.65).toInt()
+            val crop = Bitmap.createBitmap(bmp, 0, cy, bmp.width, bmp.height - cy)
+            bmp.recycle()
+            rec.process(InputImage.fromBitmap(crop, 0)).addOnCompleteListener { task ->
+                crop.recycle()
+                isProcessing = false
+                if (task.isSuccessful) {
+                    val t = task.result.text.trim()
+                    if (t.length > 3 && t != last) {
+                        last = t
+                        tr.translate(t).addOnSuccessListener { res -> sub = res; ov?.text = res }
+                    }
+                }
             }
+        } catch (e: Exception) {
+            try { img.close() } catch (ex: Exception) {}
+            isProcessing = false
         }
     }
 
     override fun onDestroy() {
         super.onDestroy()
-        vd?.release(); mp?.stop()
+        try { vd?.release(); mp?.stop(); ir?.close() } catch (e: Exception) {}
         try { wm?.removeView(ov) } catch (e: Exception) {}
     }
 }
