@@ -49,10 +49,8 @@ class ScreenCaptureService : Service() {
                 while (true) {
                     val c = srv.accept()
                     val html = "<html><head><meta charset=utf-8><meta http-equiv=refresh content=1><style>body{background:#000;color:#ffe600;font-family:sans-serif;display:flex;justify-content:center;align-items:flex-end;height:90vh;margin:0}div{font-size:48px;text-align:center;padding:20px}</style></head><body><div>" + sub + "</div></body></html>"
-                    c.getOutputStream().write(("HTTP/1.1 200 OK
-Content-Type: text/html; charset=UTF-8
-
-" + html).toByteArray())
+                    val header = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n"
+                    c.getOutputStream().write((header + html).toByteArray(Charsets.UTF_8))
                     c.close()
                 }
             } catch (e: Exception) {}
@@ -79,5 +77,18 @@ Content-Type: text/html; charset=UTF-8
         img.close()
         val cy = (bmp.height * 0.65).toInt()
         val crop = Bitmap.createBitmap(bmp, 0, cy, bmp.width, bmp.height - cy)
-        rec.process(InputImage.fromBitmap(crop, 0)).addOnSuccessListener { vt -> val t = vt.text.trim(); if (t.length > 3 && t != last) { last = t; tr.translate(t).addOnSuccessListener { res -> sub = res; ov?.text = res } } } }
-override fun onDestroy() { super.onDestroy(); vd?.release(); mp?.stop(); try { wm?.removeView(ov) } catch (e: Exception) {} } }
+        rec.process(InputImage.fromBitmap(crop, 0)).addOnSuccessListener { vt ->
+            val t = vt.text.trim()
+            if (t.length > 3 && t != last) {
+                last = t
+                tr.translate(t).addOnSuccessListener { res -> sub = res; ov?.text = res }
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        vd?.release(); mp?.stop()
+        try { wm?.removeView(ov) } catch (e: Exception) {}
+    }
+}
