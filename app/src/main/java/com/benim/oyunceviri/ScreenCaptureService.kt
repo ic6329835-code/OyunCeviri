@@ -44,7 +44,7 @@ class ScreenCaptureService : Service() {
         tr = Translation.getClient(TranslatorOptions.Builder().setSourceLanguage(TranslateLanguage.ENGLISH).setTargetLanguage(TranslateLanguage.TURKISH).build())
         tr.downloadModelIfNeeded()
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
-        ov = TextView(this).apply { text = if (key.isNotEmpty()) "Gemini AI Hazir..." else sub; textSize = 22f; setTextColor(Color.YELLOW); setBackgroundColor(Color.parseColor("#CC000000")); setPadding(32,16,32,16); gravity = Gravity.CENTER }
+        ov = TextView(this).apply { text = if (key.isNotEmpty()) "Gemini AI Hazir..." else sub; textSize = 22f; setTextColor(Color.YELLOW); setBackgroundColor(Color.parseColor("#CC000000")); setPadding(32,16,32,16); gravity = Gravity.CENTER; typeface = if (isBold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT }
         val p = WindowManager.LayoutParams(-1, -2, if (Build.VERSION.SDK_INT >= 26) 2038 else 2002, 24, -3).apply { gravity = Gravity.BOTTOM; y = 60 }
         try { wm?.addView(ov, p) } catch (e: Exception) {}
         Executors.newSingleThreadExecutor().execute {
@@ -52,7 +52,7 @@ class ScreenCaptureService : Service() {
                 val s = ServerSocket(8080)
                 while (true) {
                     val c = s.accept()
-                    val html = "<html><head><meta charset=utf-8><meta http-equiv=refresh content=1><style>body{background:#000;color:#ffe600;font-family:sans-serif;display:flex;justify-content:center;align-items:flex-end;height:90vh;margin:0}div{font-size:48px;text-align:center;padding:20px}</style></head><body><div>$sub</div></body></html>"
+                    val html = "<html><head><meta charset=utf-8><meta http-equiv=refresh content=1><style>body{background:#000;color:#ffe600;font-family:sans-serif;display:flex;justify-content:center;align-items:flex-end;height:90vh;margin:0}div{font-size:48px;text-align:center;padding:20px;font-weight:" + (if (isBold) "bold" else "normal") + "}</style></head><body><div>$sub</div></body></html>"
                     c.getOutputStream().write(("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n$html").toByteArray(Charsets.UTF_8))
                     c.close()
                 }
