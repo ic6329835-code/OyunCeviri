@@ -79,19 +79,5 @@ Content-Type: text/html; charset=UTF-8
         img.close()
         val cy = (bmp.height * 0.65).toInt()
         val crop = Bitmap.createBitmap(bmp, 0, cy, bmp.width, bmp.height - cy)
-        rec.process(InputImage.fromBitmap(crop, 0)).addOnSuccessListener { vt ->
-            val t = vt.text.replace("
-", " ").trim()
-            if (t.length > 3 && t != last) {
-                last = t
-                tr.translate(t).addOnSuccessListener { res -> sub = res; ov?.text = res }
-            }
-        }
-    }
-
-    override fun onDestroy() {
-        super.onDestroy()
-        vd?.release(); mp?.stop()
-        try { wm?.removeView(ov) } catch (e: Exception) {}
-    }
-}
+        rec.process(InputImage.fromBitmap(crop, 0)).addOnSuccessListener { vt -> val t = vt.text.trim(); if (t.length > 3 && t != last) { last = t; tr.translate(t).addOnSuccessListener { res -> sub = res; ov?.text = res } } } }
+override fun onDestroy() { super.onDestroy(); vd?.release(); mp?.stop(); try { wm?.removeView(ov) } catch (e: Exception) {} } }
