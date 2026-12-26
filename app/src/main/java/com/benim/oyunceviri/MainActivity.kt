@@ -1,13 +1,39 @@
 package com.benim.oyunceviri
 
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.media.projection.MediaProjectionManager
+import android.net.Uri
+import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
+import android.text.format.Formatter
 import android.widget.*
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
-import com.google.mlkit.nl.translate.*
 
 class MainActivity : AppCompatActivity() {
+    private lateinit var projectionManager: MediaProjectionManager
+
+    private val screenCaptureLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+            val serviceIntent = Intent(this, ScreenCaptureService::class.java).apply {
+                putExtra("code", result.resultCode)
+                putExtra("data", result.data)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(serviceIntent) else startService(serviceIntent)
+            Toast.makeText(this, "Canlı Çeviri Başladı! Şimdi PS Remote Play'i aç.", Toast.LENGTH_LONG).show()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        projectionManager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+
+        val wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+        val ip = Formatter.formatIpAddress(wifiManager.connectionInfo.ipAddress)
 
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -15,56 +41,60 @@ class MainActivity : AppCompatActivity() {
         }
 
         val title = TextView(this).apply {
-            text = "OyunCeviri (v1.0 - Çeviri Motoru Testi)"
-            textSize = 20f
+            text = "OyunCeviri v2.0 (PS5 Canlı Altyazı)"
+            textSize = 22f
+            setPadding(0, 0, 0, 24)
+        }
+
+        val infoText = TextView(this).apply {
+            text = "TV Tarayıcı Adresin:\nhttp://$ip:8080\n\nAdımlar:\n1. Önce 'Üstte Gösterme İzni Ver' butonuna bas.\n2. Sonra 'PS5 Altyazı Çeviriyi Başlat' butonuna bas.\n3. PS Remote Play'i aç ve oyununa gir!"
+            textSize = 16f
             setPadding(0, 0, 0, 32)
         }
 
-        val input = EditText(this).apply {
-            hint = "Örnek: Press X to jump over the wall"
-            setText("Press X to jump over the wall")
+        val permBtn = Button(this).apply {
+            text = "1. Üstte Gösterme İzni Ver"
+            setOnClickListener {
+                if (!Settings.canDrawOverlays(this@MainActivity)) {
+                    startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                } else {
+                    Toast.makeText(this@MainActivity, "İzin zaten verilmiş!", Toast.LENGTH_SHORT).show()
+                }
+            }
         }
 
-        val btn = Button(this).apply {
-            text = "Türkçeye Çevir"
+        val startBtn = Button(this).apply {
+            text = "2. PS5 Altyazı Çeviriyi Başlat"
+            setOnClickListener {
+                startActivityForResult(projectionManager.createScreenCaptureIntent(), 1001)
+            }
         }
 
-        val output = TextView(this).apply {
-            text = "Durum: Çeviri modeli hazırlanıyor (ilk açılışta internet gerekir)..."
-            textSize = 18f
-            setPadding(0, 32, 0, 0)
+        val stopBtn = Button(this).apply {
+            text = "Çeviriyi Durdur"
+            setOnClickListener {
+                stopService(Intent(this, ScreenCaptureService::class.java))
+                Toast.makeText(this, "Çeviri durduruldu.", Toast.LENGTH_SHORT).show()
+            }
         }
 
         layout.addView(title)
-        layout.addView(input)
-        layout.addView(btn)
-        layout.addView(output)
+        layout.addView(infoText)
+        layout.addView(permBtn)
+        layout.addView(startBtn)
+        layout.addView(stopBtn)
         setContentView(layout)
+    }
 
-        val options = TranslatorOptions.Builder()
-            .setSourceLanguage(TranslateLanguage.ENGLISH)
-            .setTargetLanguage(TranslateLanguage.TURKISH)
-            .build()
-        val translator = Translation.getClient(options)
-
-        translator.downloadModelIfNeeded()
-            .addOnSuccessListener {
-                output.text = "Hazır! Bir cümle yazıp butona bas."
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 1001 && resultCode == Activity.RESULT_OK && data != null) {
+            val serviceIntent = Intent(this, ScreenCaptureService::class.java).apply {
+                putExtra("code", resultCode)
+                putExtra("data", data)
             }
-            .addOnFailureListener {
-                output.text = "Model indirilemedi: ${it.message}"
-            }
-
-        btn.setOnClickListener {
-            val textToTranslate = input.text.toString()
-            output.text = "Çevriliyor..."
-            translator.translate(textToTranslate)
-                .addOnSuccessListener { translated ->
-                    output.text = "Türkçe: $translated"
-                }
-                .addOnFailureListener {
-                    output.text = "Hata: ${it.message}"
-                }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(serviceIntent) else startService(serviceIntent)
+            Toast.makeText(this, "Başladı! Şimdi PS Remote Play'i aç.", Toast.LENGTH_LONG).show()
         }
     }
 }
