@@ -14,7 +14,8 @@ import com.google.mlkit.nl.translate.*
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
-import java.net.ServerSocket
+import org.json.*
+import java.net.*
 import java.util.concurrent.Executors
 
 class ScreenCaptureService : Service() {
@@ -26,38 +27,33 @@ class ScreenCaptureService : Service() {
     private val h = Handler(Looper.getMainLooper())
     private val rec = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
     private lateinit var tr: Translator
+    private val ai = Executors.newSingleThreadExecutor()
     private var last = ""
-    private var isProcessing = false
+    private var busy = false
+    private var key = ""
     @Volatile private var sub = "PS5 Altyazi Bekleniyor..."
 
     override fun onBind(i: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
-        val cid = "oyun_ceviri"
-        if (Build.VERSION.SDK_INT >= 26) {
-            getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(cid, "Ceviri", NotificationManager.IMPORTANCE_LOW))
-        }
-        val notif = NotificationCompat.Builder(this, cid).setContentTitle("OyunCeviri").setContentText("Aktif").setSmallIcon(android.R.drawable.ic_menu_search).build()
-        if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(1, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
-        } else {
-            startForeground(1, notif)
-        }
+        key = getSharedPreferences("OyunCeviriAyar", 0).getString("gemini_key", "") ?: ""
+        if (Build.VERSION.SDK_INT >= 26) getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("oc", "Ceviri", 2))
+        val n = NotificationCompat.Builder(this, "oc").setContentTitle("OyunCeviri").setContentText(if (key.isNotEmpty()) "Gemini AI Aktif" else "Standart").setSmallIcon(android.R.drawable.ic_menu_search).build()
+        if (Build.VERSION.SDK_INT >= 29) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION) else startForeground(1, n)
         tr = Translation.getClient(TranslatorOptions.Builder().setSourceLanguage(TranslateLanguage.ENGLISH).setTargetLanguage(TranslateLanguage.TURKISH).build())
         tr.downloadModelIfNeeded()
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
-        ov = TextView(this).apply { text = sub; textSize = 22f; setTextColor(Color.YELLOW); setBackgroundColor(Color.parseColor("#CC000000")); setPadding(32,16,32,16); gravity = Gravity.CENTER }
+        ov = TextView(this).apply { text = if (key.isNotEmpty()) "Gemini AI Hazir..." else sub; textSize = 22f; setTextColor(Color.YELLOW); setBackgroundColor(Color.parseColor("#CC000000")); setPadding(32,16,32,16); gravity = Gravity.CENTER }
         val p = WindowManager.LayoutParams(-1, -2, if (Build.VERSION.SDK_INT >= 26) 2038 else 2002, 24, -3).apply { gravity = Gravity.BOTTOM; y = 60 }
         try { wm?.addView(ov, p) } catch (e: Exception) {}
         Executors.newSingleThreadExecutor().execute {
             try {
-                val srv = ServerSocket(8080)
+                val s = ServerSocket(8080)
                 while (true) {
-                    val c = srv.accept()
-                    val html = "<html><head><meta charset=utf-8><meta http-equiv=refresh content=1><style>body{background:#000;color:#ffe600;font-family:sans-serif;display:flex;justify-content:center;align-items:flex-end;height:90vh;margin:0}div{font-size:48px;text-align:center;padding:20px}</style></head><body><div>" + sub + "</div></body></html>"
-                    val header = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n"
-                    c.getOutputStream().write((header + html).toByteArray(Charsets.UTF_8))
+                    val c = s.accept()
+                    val html = "<html><head><meta charset=utf-8><meta http-equiv=refresh content=1><style>body{background:#000;color:#ffe600;font-family:sans-serif;display:flex;justify-content:center;align-items:flex-end;height:90vh;margin:0}div{font-size:48px;text-align:center;padding:20px}</style></head><body><div>$sub</div></body></html>"
+                    c.getOutputStream().write(("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n$html").toByteArray(Charsets.UTF_8))
                     c.close()
                 }
             } catch (e: Exception) {}
@@ -69,52 +65,59 @@ class ScreenCaptureService : Service() {
         val data = i.getParcelableExtra<Intent>("data") ?: return 2
         try {
             mp = (getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager).getMediaProjection(code, data)
-            mp?.registerCallback(object : MediaProjection.Callback() {
-                override fun onStop() { stopSelf() }
-            }, h)
+            mp?.registerCallback(object : MediaProjection.Callback() { override fun onStop() { stopSelf() } }, h)
             val m = resources.displayMetrics
-            val w = m.widthPixels / 2
-            val ht = m.heightPixels / 2
-            ir = ImageReader.newInstance(w, ht, PixelFormat.RGBA_8888, 2)
-            vd = mp?.createVirtualDisplay("Cap", w, ht, m.densityDpi / 2, 16, ir?.surface, null, null)
-            h.postDelayed(object : Runnable { override fun run() { scan(); h.postDelayed(this, 1500) } }, 1500)
+            ir = ImageReader.newInstance(m.widthPixels, m.heightPixels, PixelFormat.RGBA_8888, 2)
+            vd = mp?.createVirtualDisplay("Cap", m.widthPixels, m.heightPixels, m.densityDpi, 16, ir?.surface, null, null)
+            h.postDelayed(object : Runnable { override fun run() { scan(); h.postDelayed(this, 1400) } }, 1400)
         } catch (e: Exception) { stopSelf() }
         return 1
     }
 
     private fun scan() {
-        if (isProcessing) return
+        if (busy) return
         val img = try { ir?.acquireLatestImage() } catch (e: Exception) { null } ?: return
-        isProcessing = true
+        busy = true
         try {
             val pl = img.planes[0]
-            val pad = pl.rowStride - pl.pixelStride * img.width
-            val bmp = Bitmap.createBitmap(img.width + pad / pl.pixelStride, img.height, Bitmap.Config.ARGB_8888)
-            bmp.copyPixelsFromBuffer(pl.buffer)
-            img.close()
+            val bmp = Bitmap.createBitmap(img.width + (pl.rowStride - pl.pixelStride * img.width) / pl.pixelStride, img.height, Bitmap.Config.ARGB_8888)
+            bmp.copyPixelsFromBuffer(pl.buffer); img.close()
             val cy = (bmp.height * 0.65).toInt()
-            val crop = Bitmap.createBitmap(bmp, 0, cy, bmp.width, bmp.height - cy)
-            bmp.recycle()
+            val crop = Bitmap.createBitmap(bmp, 0, cy, bmp.width, bmp.height - cy); bmp.recycle()
             rec.process(InputImage.fromBitmap(crop, 0)).addOnCompleteListener { task ->
-                crop.recycle()
-                isProcessing = false
+                crop.recycle(); busy = false
                 if (task.isSuccessful) {
-                    val t = task.result.text.trim()
+                    val t = task.result.text.replace("\n", " ").trim()
                     if (t.length > 3 && t != last) {
                         last = t
-                        tr.translate(t).addOnSuccessListener { res -> sub = res; ov?.text = res }
+                        if (key.isNotEmpty()) callAi(t) else tr.translate(t).addOnSuccessListener { r -> sub = r; ov?.text = r }
                     }
                 }
             }
-        } catch (e: Exception) {
-            try { img.close() } catch (ex: Exception) {}
-            isProcessing = false
+        } catch (e: Exception) { try { img.close() } catch (ex: Exception) {}; busy = false }
+    }
+
+    private fun callAi(t: String) {
+        ai.execute {
+            try {
+                val base = if (key.startsWith("AQ.")) "aHR0cHM6Ly9haXBsYXRmb3JtLmdvb2dsZWFwaXMuY29tL3YxYmV0YTEvcHVibGlzaGVycy9nb29nbGUvbW9kZWxzL2dlbWluaS0yLjUtZmxhc2g6Z2VuZXJhdGVDb250ZW50P2tleT0=" else "aHR0cHM6Ly9nZW5lcmF0aXZlbGFuZ3VhZ2UuZ29vZ2xlYXBpcy5jb20vdjFiZXRhL21vZGVscy9nZW1pbmktMi41LWZsYXNoOmdlbmVyYXRlQ29udGVudD9rZXk9"
+                val u = String(android.util.Base64.decode(base, 0)) + key
+                val c = URL(u).openConnection() as HttpURLConnection
+                c.requestMethod = "POST"; c.setRequestProperty("Content-Type", "application/json"); c.connectTimeout = 5000; c.readTimeout = 5000; c.doOutput = true
+                val prompt = "Bu metin oyun ekranindan OCR ile okundu ve harf hatalari olabilir. Once dogru Ingilizce cumleyi tahmin edip duzelt, sonra profesyonel bir PS5 oyun cevirmeni gibi kusursuz ve dogal Turkceye cevir. Sadece Turkce ceviriyi yaz: $t"
+                val b = JSONObject().put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
+                c.outputStream.write(b.toString().toByteArray(Charsets.UTF_8))
+                if (c.responseCode == 200) {
+                    val res = JSONObject(c.inputStream.bufferedReader().readText()).getJSONArray("candidates").getJSONObject(0).getJSONObject("content").getJSONArray("parts").getJSONObject(0).getString("text").trim()
+                    h.post { sub = res; ov?.text = res }
+                } else {
+                    tr.translate(t).addOnSuccessListener { r -> sub = r; ov?.text = "$r (AI:${c.responseCode})" }
+                }
+            } catch (e: Exception) {
+                tr.translate(t).addOnSuccessListener { r -> sub = r; ov?.text = r }
+            }
         }
     }
 
-    override fun onDestroy() {
-        super.onDestroy()
-        try { vd?.release(); mp?.stop(); ir?.close() } catch (e: Exception) {}
-        try { wm?.removeView(ov) } catch (e: Exception) {}
-    }
+    override fun onDestroy() { super.onDestroy(); try { vd?.release(); mp?.stop(); ir?.close() } catch (e: Exception) {}; try { wm?.removeView(ov) } catch (e: Exception) {} }
 }
